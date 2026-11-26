@@ -3,7 +3,11 @@
 from dataclasses import dataclass
 from typing import Sequence
 
-from cpu_gpu_kernel_fusion.planner.cost_model import CostModel, Device
+from cpu_gpu_kernel_fusion.planner.cost_model import (
+    CostModel,
+    CostStatistic,
+    Device,
+)
 
 _DEVICES: tuple[Device, ...] = ("cpu", "gpu")
 
@@ -12,7 +16,7 @@ _DEVICES: tuple[Device, ...] = ("cpu", "gpu")
 class StagePlacement:
     stage: str
     device: Device
-    compute_p95_ms: float
+    compute_cost_ms: float
     transition_ms: float
 
 
@@ -23,6 +27,7 @@ class PlacementPlan:
     total_ms: float
     start_device: Device
     end_device: Device
+    cost_statistic: CostStatistic = "p95"
 
 
 class PlacementPlanner:
@@ -43,7 +48,7 @@ class PlacementPlanner:
         # Each entry stores total cost and its predecessor for backtracking.
         previous: dict[Device, tuple[float, Device | None, float]] = {}
         for device in _DEVICES:
-            if device not in costs.stage_p95_ms.get(stages[0], {}):
+            if device not in costs.stage_cost_ms.get(stages[0], {}):
                 continue
             transition = costs.transition_cost(start_device, device)
             compute = costs.compute_cost(stages[0], device)
@@ -55,7 +60,7 @@ class PlacementPlanner:
         for stage in stages[1:]:
             current: dict[Device, tuple[float, Device | None, float]] = {}
             for device in _DEVICES:
-                if device not in costs.stage_p95_ms.get(stage, {}):
+                if device not in costs.stage_cost_ms.get(stage, {}):
                     continue
                 compute = costs.compute_cost(stage, device)
                 candidates = []
@@ -104,7 +109,7 @@ class PlacementPlanner:
                 StagePlacement(
                     stage=stage,
                     device=device,
-                    compute_p95_ms=costs.compute_cost(stage, device),
+                    compute_cost_ms=costs.compute_cost(stage, device),
                     transition_ms=costs.transition_cost(prior_device, device),
                 )
             )
@@ -116,4 +121,5 @@ class PlacementPlanner:
             total_ms=total,
             start_device=start_device,
             end_device=end_device,
+            cost_statistic=costs.statistic,
         )

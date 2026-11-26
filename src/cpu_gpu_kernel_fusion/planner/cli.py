@@ -31,7 +31,7 @@ def main() -> None:
         }
 
     costs = CostModel.from_samples_csv(args.samples, transition_ms)
-    stages = list(costs.stage_p95_ms)
+    stages = list(costs.stage_cost_ms)
     plan = PlacementPlanner().plan(
         stages,
         costs,
@@ -40,7 +40,8 @@ def main() -> None:
     )
     args.output.parent.mkdir(parents=True, exist_ok=True)
     result = {
-        "total_p95_ms": plan.total_ms,
+        "total_cost_ms": plan.total_ms,
+        "cost_statistic": plan.cost_statistic,
         "start_device": plan.start_device,
         "end_device": plan.end_device,
         "final_transition_ms": plan.final_transition_ms,
@@ -48,7 +49,7 @@ def main() -> None:
             {
                 "stage": item.stage,
                 "device": item.device,
-                "compute_p95_ms": item.compute_p95_ms,
+                "compute_cost_ms": item.compute_cost_ms,
                 "transition_ms": item.transition_ms,
             }
             for item in plan.placements

@@ -14,7 +14,7 @@ class PlacementPlannerTests(unittest.TestCase):
     def test_dynamic_program_matches_exhaustive_search(self) -> None:
         stages = ("resize", "denoise", "edge", "threshold")
         costs = CostModel(
-            stage_p95_ms={
+            stage_cost_ms={
                 "resize": {"cpu": 5.0, "gpu": 2.0},
                 "denoise": {"cpu": 4.0, "gpu": 1.0},
                 "edge": {"cpu": 6.0, "gpu": 2.0},
@@ -41,7 +41,7 @@ class PlacementPlannerTests(unittest.TestCase):
         self.assertAlmostEqual(plan.total_ms, min(all_costs))
         self.assertEqual(tuple(item.stage for item in plan.placements), stages)
         explained_total = (
-            sum(item.compute_p95_ms + item.transition_ms for item in plan.placements)
+            sum(item.compute_cost_ms + item.transition_ms for item in plan.placements)
             + plan.final_transition_ms
         )
         self.assertAlmostEqual(plan.total_ms, explained_total)
@@ -77,13 +77,13 @@ class PlacementPlannerTests(unittest.TestCase):
     def test_mixed_device_costs_require_both_transfer_directions(self) -> None:
         with self.assertRaisesRegex(ValueError, "Missing measured device-transition"):
             CostModel(
-                stage_p95_ms={"edge": {"cpu": 1.0, "gpu": 0.5}},
+                stage_cost_ms={"edge": {"cpu": 1.0, "gpu": 0.5}},
                 transition_ms={("cpu", "gpu"): 0.3},
             )
 
     def test_cpu_only_costs_need_no_transfer_table(self) -> None:
         costs = CostModel(
-            stage_p95_ms={"resize": {"cpu": 1.0}, "edge": {"cpu": 2.0}},
+            stage_cost_ms={"resize": {"cpu": 1.0}, "edge": {"cpu": 2.0}},
             transition_ms={},
         )
 

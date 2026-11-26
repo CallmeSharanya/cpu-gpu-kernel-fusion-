@@ -10,6 +10,7 @@ import numpy as np
 
 Device = Literal["cpu", "gpu"]
 Transition = tuple[Device, Device]
+CostStatistic = Literal["p95", "mean"]
 _DEVICES: tuple[Device, ...] = ("cpu", "gpu")
 _BACKEND_TO_DEVICE: dict[str, Device] = {
     "cpu": "cpu",
@@ -21,13 +22,16 @@ _BACKEND_TO_DEVICE: dict[str, Device] = {
 
 @dataclass(frozen=True)
 class CostModel:
-    stage_p95_ms: dict[str, dict[Device, float]]
+    stage_cost_ms: dict[str, dict[Device, float]]
     transition_ms: dict[Transition, float]
+    statistic: CostStatistic = "p95"
 
     def __post_init__(self) -> None:
-        if not self.stage_p95_ms:
+        if self.statistic not in ("p95", "mean"):
+            raise ValueError("statistic must be 'p95' or 'mean'")
+        if not self.stage_cost_ms:
             raise ValueError("At least one stage cost is required")
-        for stage, costs in self.stage_p95_ms.items():
+        for stage, costs in self.stage_cost_ms.items():
             if not stage or not costs:
                 raise ValueError("Stage names and stage cost maps must not be empty")
             for device, cost in costs.items():
@@ -42,7 +46,7 @@ class CostModel:
                 raise ValueError(f"Invalid transition cost for {(source, target)!r}")
 
         measured_devices = {
-            device for costs in self.stage_p95_ms.values() for device in costs
+            device for costs in self.stage_cost_ms.values() for device in costs
         }
         if "cpu" in measured_devices and "gpu" in measured_devices:
             missing = {
@@ -58,8 +62,13 @@ class CostModel:
 
     @classmethod
     def from_samples_csv(
-        cls, samples_path: Path, transition_ms: dict[Transition, float] | None = None
+        cls,
+        samples_path: Path,
+        transition_ms: dict[Transition, float] | None = None,
+        statistic: Literal["p95", "mean"] = "p95",
     ) -> "CostModel":
+        if statistic not in ("p95", "mean"):
+            raise ValueError("statistic must be 'p95' or 'mean'")
         samples: dict[str, dict[Device, list[float]]] = {}
         with samples_path.open(newline="", encoding="utf-8") as samples_file:
             reader = csv.DictReader(samples_file)
@@ -92,16 +101,20 @@ class CostModel:
 
         stage_costs = {
             stage: {
-                device: float(np.percentile(values, 95))
+                device: float(
+                    np.percentile(values, 95)
+                    if statistic == "p95"
+                    else np.mean(values)
+                )
                 for device, values in devices.items()
             }
             for stage, devices in samples.items()
         }
-        return cls(stage_costs, transition_ms or {})
+        return cls(stage_costs, transition_ms or {}, statistic)
 
     def compute_cost(self, stage: str, device: Device) -> float:
         try:
-            return self.stage_p95_ms[stage][device]
+            return self.stage_cost_ms[stage][device]
         except KeyError as error:
             raise ValueError(
                 f"No measured {device} compute cost for stage {stage!r}"

@@ -53,6 +53,17 @@ class CudaKernelSimulatorTests(unittest.TestCase):
         np.testing.assert_array_equal(optimized, expected_histogram)
         np.testing.assert_array_equal(threshold, cpu.threshold(self.image, 96))
 
+    def test_fused_blur_sobel_matches_sequential_cpu_stages(self) -> None:
+        for image in (
+            self.image,
+            np.ascontiguousarray(deterministic_image(5, 7)),
+            np.zeros((1, 1), dtype=np.uint8),
+        ):
+            expected = cpu.edge(cpu.denoise(image, 3))
+            actual = cuda_kernels.run_fused_blur_sobel(image)
+
+            np.testing.assert_allclose(actual, expected, atol=1)
+
     def test_kernel_wrappers_reject_invalid_images_and_thresholds(self) -> None:
         with self.assertRaises(ValueError):
             cuda_kernels.run_blur(np.zeros((4, 4), dtype=np.float32))

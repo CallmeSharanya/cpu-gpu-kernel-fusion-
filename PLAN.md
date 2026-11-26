@@ -124,16 +124,19 @@ next step can use.
    Add the fused option when its measured cost is available. Compare planner output with exhaustive enumeration on
    small test cases.
    **Done when:** planner choices and predicted costs match the brute-force optimum for test inputs.
-6. **Implement fusion as a separately validated option.** Fuse Denoise + Edge first, test its output against the
-   unfused reference, and measure both paths before exposing the fused cost to the planner.
-   **Done when:** fusion passes correctness tests and its measured cost can be selected by the planner.
-7. **Build the runtime execution path.** Execute a planned frame, then add pinned buffers and CUDA-stream transfer /
-   compute overlap. Add CPU-GPU co-execution across different frames only after single-frame execution is reliable.
-   **Done when:** runtime output matches the reference and overlap/co-execution can be enabled or disabled for comparison.
-8. **Add online adaptation and baselines.** Track rolling latency samples, update EWMA and p95 estimates, and trigger
-   replanning when measured drift crosses a documented threshold. Implement all-CPU, all-GPU, fixed-threshold,
-   HEFT-style, and mean-cost comparisons.
-   **Done when:** a controlled cost change triggers replanning and every baseline uses the same inputs and measurements.
+6. **Implement fusion as a separately validated option.** Fuse Denoise + Edge first, keep the blurred intermediate in
+   shared memory, and test its output against the unfused reference. Measure both paths on real CUDA hardware before
+   exposing the fused cost to the planner; simulator tests establish correctness only.
+   **Done when:** fusion passes reference checks and its measured cost can be selected by the planner.
+7. **Build the runtime execution path.** Execute one frame according to its placement plan and record stage and transfer
+   timings, then add pinned buffers and CUDA-stream transfer/compute overlap. Add CPU-GPU co-execution across different
+   frames only after single-frame execution is reliable.
+   **Done when:** planned runtime output matches the reference and overlap/co-execution can be enabled or disabled for
+   comparison.
+8. **Add online adaptation and baselines.** At frame boundaries, track a rolling window of 30 samples, update EWMA
+   (alpha 0.2) and rolling p95 estimates, and trigger replanning when EWMA drift exceeds 20%. Implement all-CPU,
+   all-GPU, fixed-threshold, HEFT-style, and mean-cost comparisons through `fusion-baseline`.
+   **Done when:** controlled cost drift triggers replanning and every baseline uses the same inputs and measurements.
 9. **Run the evaluation, then finish the demo and paper.** Freeze the core implementation before running the planned
    kernel, fusion, crossover, contention, overlap, and ablation experiments. Save raw data and hardware logs; generate
    plots from scripts. Build the live overlay against the stable runtime API and write claims from measured results.

@@ -8,6 +8,9 @@ from numba import cuda, uint8
 
 BLOCK_SIZE = 16
 TILE_SIZE = BLOCK_SIZE + 2
+FUSED_BLUR_SIZE = BLOCK_SIZE + 2
+FUSED_INPUT_SIZE = BLOCK_SIZE + 4
+BLOCK_THREAD_COUNT = BLOCK_SIZE * BLOCK_SIZE
 _BLUR_WEIGHTS = ((1, 2, 1), (2, 4, 2), (1, 2, 1))
 _SOBEL_X = ((-1, 0, 1), (-2, 0, 2), (-1, 0, 1))
 _SOBEL_Y = ((-1, -2, -1), (0, 0, 0), (1, 2, 1))
@@ -192,6 +195,71 @@ def tiled_sobel(image, output):
 
 
 @cuda.jit
+def fused_blur_sobel(image, output):
+    source_tile = cuda.shared.array(
+        (FUSED_INPUT_SIZE, FUSED_INPUT_SIZE), dtype=uint8
+    )
+    blur_tile = cuda.shared.array((FUSED_BLUR_SIZE, FUSED_BLUR_SIZE), dtype=uint8)
+    tx = cuda.threadIdx.x
+    ty = cuda.threadIdx.y
+    thread_id = ty * BLOCK_SIZE + tx
+    block_x = cuda.blockIdx.x * BLOCK_SIZE
+    block_y = cuda.blockIdx.y * BLOCK_SIZE
+    height, width = image.shape
+
+    input_elements = FUSED_INPUT_SIZE * FUSED_INPUT_SIZE
+    for index in range(thread_id, input_elements, BLOCK_THREAD_COUNT):
+        tile_y = index // FUSED_INPUT_SIZE
+        tile_x = index % FUSED_INPUT_SIZE
+        source_y = _reflect101(block_y + tile_y - 2, height)
+        source_x = _reflect101(block_x + tile_x - 2, width)
+        source_tile[tile_y, tile_x] = image[source_y, source_x]
+    cuda.syncthreads()
+
+    blur_elements = FUSED_BLUR_SIZE * FUSED_BLUR_SIZE
+    for index in range(thread_id, blur_elements, BLOCK_THREAD_COUNT):
+        tile_y = index // FUSED_BLUR_SIZE
+        tile_x = index % FUSED_BLUR_SIZE
+        total = (
+            int(source_tile[tile_y, tile_x])
+            + 2 * int(source_tile[tile_y, tile_x + 1])
+            + int(source_tile[tile_y, tile_x + 2])
+            + 2 * int(source_tile[tile_y + 1, tile_x])
+            + 4 * int(source_tile[tile_y + 1, tile_x + 1])
+            + 2 * int(source_tile[tile_y + 1, tile_x + 2])
+            + int(source_tile[tile_y + 2, tile_x])
+            + 2 * int(source_tile[tile_y + 2, tile_x + 1])
+            + int(source_tile[tile_y + 2, tile_x + 2])
+        )
+        blur_tile[tile_y, tile_x] = (total + 8) // 16
+    cuda.syncthreads()
+
+    x = block_x + tx
+    y = block_y + ty
+    if y < height and x < width:
+        horizontal = (
+            -int(blur_tile[ty, tx])
+            + int(blur_tile[ty, tx + 2])
+            - 2 * int(blur_tile[ty + 1, tx])
+            + 2 * int(blur_tile[ty + 1, tx + 2])
+            - int(blur_tile[ty + 2, tx])
+            + int(blur_tile[ty + 2, tx + 2])
+        )
+        vertical = (
+            -int(blur_tile[ty, tx])
+            - 2 * int(blur_tile[ty, tx + 1])
+            - int(blur_tile[ty, tx + 2])
+            + int(blur_tile[ty + 2, tx])
+            + 2 * int(blur_tile[ty + 2, tx + 1])
+            + int(blur_tile[ty + 2, tx + 2])
+        )
+        magnitude = math.sqrt(horizontal * horizontal + vertical * vertical)
+        if magnitude > 255:
+            magnitude = 255
+        output[y, x] = int(magnitude)
+
+
+@cuda.jit
 def atomic_histogram(image, histogram):
     x, y = cuda.grid(2)
     if y < image.shape[0] and x < image.shape[1]:
@@ -261,6 +329,15 @@ def run_sobel(image: np.ndarray, optimized: bool = False) -> np.ndarray:
     (tiled_sobel if optimized else naive_sobel)[blocks, threads](
         device_image, device_output
     )
+    return device_output.copy_to_host()
+
+
+def run_fused_blur_sobel(image: np.ndarray) -> np.ndarray:
+    image = _input_image(image)
+    device_image = cuda.to_device(image)
+    device_output = cuda.device_array_like(device_image)
+    blocks, threads = _launch_shape(image)
+    fused_blur_sobel[blocks, threads](device_image, device_output)
     return device_output.copy_to_host()
 
 

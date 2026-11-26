@@ -1,5 +1,5 @@
 run_id,stage,backend,iteration,input_shape,output_shape,dtype,elapsed_ms
-39fbf29e-c1ee-41c8-80c8-353ac67eec8b,resize,cpu,0,32x32,48x48,uint8,0.129400
-39fbf29e-c1ee-41c8-80c8-353ac67eec8b,denoise,cpu,0,48x48,48x48,uint8,4.501900
-39fbf29e-c1ee-41c8-80c8-353ac67eec8b,edge,cpu,0,48x48,48x48,uint8,0.243700
-39fbf29e-c1ee-41c8-80c8-353ac67eec8b,threshold,cpu,0,48x48,48x48,uint8,0.023700
+95a9e82a-8239-45e0-aeed-2a4ab2988c0b,resize,cpu,0,32x32,48x48,uint8,0.122900
+95a9e82a-8239-45e0-aeed-2a4ab2988c0b,denoise,cpu,0,48x48,48x48,uint8,4.339700
+95a9e82a-8239-45e0-aeed-2a4ab2988c0b,edge,cpu,0,48x48,48x48,uint8,0.206100
+95a9e82a-8239-45e0-aeed-2a4ab2988c0b,threshold,cpu,0,48x48,48x48,uint8,0.019400

@@ -1,5 +1,6 @@
 {
-  "total_p95_ms": 0.05375499999999998,
+  "total_cost_ms": 0.05375499999999998,
+  "cost_statistic": "p95",
   "start_device": "cpu",
   "end_device": "cpu",
   "final_transition_ms": 0.0,
@@ -7,25 +8,25 @@
     {
       "stage": "resize",
       "device": "cpu",
-      "compute_p95_ms": 0.005155,
+      "compute_cost_ms": 0.005155,
       "transition_ms": 0.0
     },
     {
       "stage": "denoise",
       "device": "cpu",
-      "compute_p95_ms": 0.014104999999999986,
+      "compute_cost_ms": 0.014104999999999986,
       "transition_ms": 0.0
     },
     {
       "stage": "edge",
       "device": "cpu",
-      "compute_p95_ms": 0.03154,
+      "compute_cost_ms": 0.03154,
       "transition_ms": 0.0
     },
     {
       "stage": "threshold",
       "device": "cpu",
-      "compute_p95_ms": 0.0029549999999999997,
+      "compute_cost_ms": 0.0029549999999999997,
       "transition_ms": 0.0
     }
   ]
