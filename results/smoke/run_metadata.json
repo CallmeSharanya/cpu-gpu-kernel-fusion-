@@ -1,0 +1,33 @@
+{
+  "run_id": "39fbf29e-c1ee-41c8-80c8-353ac67eec8b",
+  "started_at_utc": "2026-11-26T07:07:42.862686+00:00",
+  "backend": "cpu",
+  "hardware": {
+    "platform": "Windows-11-10.0.26300-SP0",
+    "architecture": "AMD64",
+    "processor": "Intel64 Family 6 Model 154 Stepping 3, GenuineIntel",
+    "logical_cpu_count": 12
+  },
+  "software": {
+    "python": "3.12.6",
+    "numpy": "2.2.3",
+    "opencv": "4.10.0",
+    "project": "0.1.0"
+  },
+  "configuration": {
+    "input_width": 32,
+    "input_height": 32,
+    "resize_width": 48,
+    "resize_height": 48,
+    "blur_kernel_size": 3,
+    "threshold": 96
+  },
+  "result": {
+    "output_shape": [
+      48,
+      48
+    ],
+    "output_dtype": "uint8",
+    "timings_csv": "stage_timings.csv"
+  }
+}

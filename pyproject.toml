@@ -1,0 +1,23 @@
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "cpu-gpu-kernel-fusion"
+version = "0.1.0"
+description = "Deadline-aware CPU-GPU image processing pipeline"
+requires-python = ">=3.10"
+dependencies = [
+    "numpy>=1.26",
+    "opencv-python>=4.8",
+]
+
+[project.optional-dependencies]
+cuda = ["numba>=0.60", "cupy-cuda12x>=13.0"]
+
+[project.scripts]
+fusion-smoke = "cpu_gpu_kernel_fusion.cli:main"
+fusion-profile = "cpu_gpu_kernel_fusion.profiler.cli:main"
+
+[tool.setuptools.packages.find]
+where = ["src"]
