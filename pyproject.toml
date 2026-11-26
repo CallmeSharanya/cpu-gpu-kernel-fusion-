@@ -18,6 +18,7 @@ cuda = ["numba>=0.60", "cupy-cuda12x>=13.0"]
 [project.scripts]
 fusion-smoke = "cpu_gpu_kernel_fusion.cli:main"
 fusion-profile = "cpu_gpu_kernel_fusion.profiler.cli:main"
+fusion-plan = "cpu_gpu_kernel_fusion.planner.cli:main"
 
 [tool.setuptools.packages.find]
 where = ["src"]

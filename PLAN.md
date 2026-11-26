@@ -118,9 +118,11 @@ next step can use.
    variants. Use Numba's simulator for CPU-only correctness checks, then confirm CUDA compilation, correctness, and
    comparable timings on an NVIDIA GPU; simulator timings are not performance evidence.
    **Done when:** every kernel passes reference checks and naive/optimized timings are measured on real CUDA hardware.
-5. **Add the cost model and placement planner.** Estimate compute and device-transition costs from profiler data, then
-   implement the linear-pipeline dynamic program for CPU/GPU choices. Add the fused option when its measured cost is
-   available. Compare planner output with exhaustive enumeration on small test cases.
+5. **Add the cost model and placement planner.** Convert backend-labeled profiler samples to per-stage p95 costs and
+   provide explicit directional transfer costs when both CPU and GPU measurements are present. Implement the
+   linear-pipeline dynamic program for CPU/GPU choices; `fusion-plan` writes the selected placements and predicted cost.
+   Add the fused option when its measured cost is available. Compare planner output with exhaustive enumeration on
+   small test cases.
    **Done when:** planner choices and predicted costs match the brute-force optimum for test inputs.
 6. **Implement fusion as a separately validated option.** Fuse Denoise + Edge first, test its output against the
    unfused reference, and measure both paths before exposing the fused cost to the planner.
