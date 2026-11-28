@@ -23,7 +23,7 @@ class JobQueue:
         self.active = {}
         self.completed = OrderedDict()
 
-    def submit(self, frames, stages, deadline_ms):
+    def submit(self, frames, stages, deadline_ms, frame_deadline_ms=None):
         submitted = perf_counter()
         frames = iter(frames)
         with self.lock:
@@ -32,7 +32,7 @@ class JobQueue:
             job_id = uuid4().hex
             self.active[job_id] = {"status": "queued"}
             try:
-                self.pool.submit(self._run, job_id, frames, stages, deadline_ms, submitted)
+                self.pool.submit(self._run, job_id, frames, stages, deadline_ms, submitted, frame_deadline_ms)
             except RuntimeError:
                 del self.active[job_id]
                 raise
@@ -45,26 +45,47 @@ class JobQueue:
     def close(self):
         self.pool.shutdown()
 
-    def _run(self, job_id, frames, stages, deadline_ms, submitted):
+    def _run(self, job_id, frames, stages, deadline_ms, submitted, frame_deadline_ms):
+        worker_started = perf_counter()
         with self.lock:
             self.active[job_id] = {"status": "running"}
         try:
             outputs = []
             output_bytes = 0
-            for index, image in enumerate(frames):
+            for index in range(301):
+                frame_started = perf_counter()
+                try:
+                    image = next(frames)
+                except StopIteration:
+                    break
+                decoded_at = perf_counter()
                 if index >= 300 or image.size > 16_000_000:
                     raise ValueError("Input exceeds the frame count or pixel limit")
-                remaining_ms = deadline_ms - (perf_counter() - submitted) * 1000
+                remaining_ms = deadline_ms - (decoded_at - submitted) * 1000
+                decode_ms = (decoded_at - frame_started) * 1000
+                if frame_deadline_ms is not None:
+                    remaining_ms = min(remaining_ms, frame_deadline_ms - decode_ms)
                 output, metrics = self.scheduler.run(image, stages, remaining_ms=remaining_ms)
+                encoding_started = perf_counter()
                 ok, encoded = cv2.imencode(".png", output)
                 if not ok:
                     raise RuntimeError("Could not encode output")
+                png = encoded.tobytes()
+                completed_at = perf_counter()
                 output_bytes += encoded.size
                 if output_bytes > 16 * 1024 * 1024:
                     raise ValueError("Job output exceeds 16 MiB")
-                elapsed = (perf_counter() - submitted) * 1000
-                metrics.update(job_elapsed_ms=elapsed, deadline_met=elapsed <= deadline_ms)
-                outputs.append({"metrics": metrics, "png": encoded.tobytes()})
+                elapsed = (completed_at - submitted) * 1000
+                frame_elapsed = (completed_at - frame_started) * 1000
+                metrics.update(
+                    job_elapsed_ms=elapsed, deadline_met=elapsed <= deadline_ms,
+                    queue_ms=(worker_started - submitted) * 1000,
+                    decode_ms=decode_ms, encode_ms=(completed_at - encoding_started) * 1000,
+                    frame_elapsed_ms=frame_elapsed, frame_deadline_ms=frame_deadline_ms,
+                    frame_deadline_met=(None if frame_deadline_ms is None else
+                                        frame_elapsed <= frame_deadline_ms),
+                )
+                outputs.append({"metrics": metrics, "png": png})
             if not outputs:
                 raise ValueError("Input contains no frames")
             result = {"status": "completed", "deadline_ms": deadline_ms, "frames": outputs,

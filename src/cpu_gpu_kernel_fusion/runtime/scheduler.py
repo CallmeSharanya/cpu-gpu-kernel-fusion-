@@ -4,8 +4,8 @@ from collections import defaultdict, deque
 import csv
 from dataclasses import dataclass
 import importlib.util
-from math import prod
-from threading import Lock, Semaphore
+from math import ceil, floor, prod
+from threading import Lock
 from time import perf_counter
 
 import numpy as np
@@ -28,7 +28,12 @@ class Scheduler:
         self.samples = defaultdict(lambda: deque(maxlen=64))
         self.ewma = {}
         self.lock = Lock()
-        self.gpu_slot = Semaphore(1)
+        self.gpu_slot = Lock()
+        self.probe_interval = 16
+        self.frames_since_probe = 0
+        self.costs = {}
+        self.gpu_sample_times = {}
+        self.gpu_sample_ttl_s = 2.0
         self.cupy = self.gpu_backend = None
         if enable_gpu:
             try:
@@ -51,15 +56,31 @@ class Scheduler:
 
     def _record(self, key, elapsed):
         with self.lock:
+            # Expire stale, parameter-specific GPU timings after a quiet period.
+            if key[0] == "transfer" or (len(key) == 6 and key[4] in ("cupy", "fused")):
+                now = perf_counter()
+                if key in self.gpu_sample_times and self._stale_gpu_cost(key, now):
+                    self.samples[key].clear()
+                    self.ewma.pop(key, None)
+                self.gpu_sample_times[key] = now
             self.samples[key].append(elapsed)
-            self.ewma[key] = 0.2 * elapsed + 0.8 * self.ewma.get(key, elapsed)
+            prior = self.ewma.get(key, elapsed)
+            self.ewma[key] = prior + 0.2 * (elapsed - prior)
+            ordered = sorted(self.samples[key])
+            rank = 0.95 * (len(ordered) - 1)
+            p95 = ordered[floor(rank)] + (rank % 1) * (
+                ordered[ceil(rank)] - ordered[floor(rank)]
+            )
+            self.costs[key] = max(self.ewma[key], p95)
+
+    def _stale_gpu_cost(self, key, now):
+        return now - self.gpu_sample_times[key] >= self.gpu_sample_ttl_s
 
     def _estimate(self, key, fallback, seed=None):
         with self.lock:
-            selected = key if key in self.samples else seed
-            if selected not in self.samples:
-                return fallback
-            return max(self.ewma[selected], float(np.percentile(self.samples[selected], 95)))
+            if key in self.gpu_sample_times and self._stale_gpu_cost(key, perf_counter()):
+                return self.costs.get(seed, fallback)
+            return self.costs.get(key, self.costs.get(seed, fallback))
 
     @staticmethod
     def _shape(shape):
@@ -77,19 +98,25 @@ class Scheduler:
         return self._estimate(self._transfer_key(source, target, shape),
                               0.08 + shape[0] * shape[1] / 8e6) if source != target else 0.0
 
-    def plan(self, stages, shape):
+    def plan(self, stages, shape, *, placement="adaptive", fusion=True):
+        if placement not in ("adaptive", "cpu", "gpu", "probe"):
+            raise ValueError("Unknown placement policy")
         shapes = [shape]
         for stage in stages:
             shapes.append(stage.output_shape(shapes[-1]))
         # Each state retains the cheapest prefix ending at this stage and device.
         states = [dict() for _ in shapes]
-        states[0]["cpu"] = (0.0, None, None)
+        states[0][("cpu", False)] = (0.0, None, None)
         for index, stage in enumerate(stages):
             area = max(prod(shapes[index]), prod(shapes[index + 1]))
             choices = [(index + 1, "cpu", 0.02 + area / 8e5)]
-            if self.cupy is not None and REGISTRY[stage.op].gpu_impl:
-                choices.append((index + 1, "cupy", 0.12 + area / 5e6))
-            if (self.fusion and index + 1 < len(stages)
+            eligible = REGISTRY[stage.op].gpu_impl and stage.op != "resize" and (
+                stage.op != "denoise" or stage.params["kernel_size"] in (1, 3)
+            )
+            if placement != "cpu" and self.cupy is not None and eligible:
+                gpu_choice = (index + 1, "cupy", 0.12 + area / 5e6)
+                choices = [gpu_choice] if placement == "gpu" else [*choices, gpu_choice]
+            if (placement in ("adaptive", "probe") and fusion and self.fusion and index + 1 < len(stages)
                     and REGISTRY[stage.op].fused_with == stages[index + 1].op
                     and stage.params.get("kernel_size") == 3):
                 choices.append((index + 2, "fused", 0.1 + area / 5e6))
@@ -97,19 +124,25 @@ class Scheduler:
                 target = "cpu" if backend == "cpu" else "gpu"
                 key, seed = self._compute_keys(stages, shapes, index, stop, backend)
                 compute = self._estimate(key, fallback, seed)
-                for source, (cost, _, _) in states[index].items():
+                for prior, (cost, _, _) in states[index].items():
+                    source, used_gpu = prior
                     step_cost = compute + self._transfer_cost(source, target, shapes[index])
                     total = cost + step_cost
-                    if target not in states[stop] or total < states[stop][target][0]:
-                        states[stop][target] = (total, source, Step(index, stop, backend, step_cost))
-        predicted, device = min(
-            (cost + self._transfer_cost(device, "cpu", shapes[-1]), device)
-            for device, (cost, _, _) in states[-1].items()
-        )
+                    state = (target, used_gpu or target == "gpu")
+                    if state not in states[stop] or total < states[stop][state][0]:
+                        states[stop][state] = (total, prior, Step(index, stop, backend, step_cost))
+        candidates = [
+            (cost + self._transfer_cost(state[0], "cpu", shapes[-1]), state)
+            for state, (cost, _, _) in states[-1].items()
+            if placement != "probe" or state[1]
+        ]
+        if not candidates:
+            return None
+        predicted, state = min(candidates)
         steps = []
         index = len(stages)
         while index:
-            _, device, step = states[index][device]
+            _, state, step = states[index][state]
             steps.append(step)
             index = step.start
         return tuple(reversed(steps)), shapes, predicted
@@ -169,18 +202,76 @@ class Scheduler:
             image = self._transfer(image, "gpu", "cpu", transfers)
         return image, metrics, transfers
 
-    def run(self, image, stages, *, remaining_ms=None):
-        validate_image(image)
+    def _choose(self, stages, shape, remaining_ms, placement, fusion):
+        if placement != "adaptive" or self.cupy is None:
+            return self.plan(stages, shape, placement=placement, fusion=fusion), False
+        if self.gpu_slot.locked():
+            return self.plan(stages, shape, placement="cpu"), False
+        selected = self.plan(stages, shape, fusion=fusion)
+        if remaining_ms is not None and any(step.backend != "cpu" for step in selected[0]):
+            cpu = self.plan(stages, shape, placement="cpu")
+            # Preserve GPU capacity when the CPU has a twofold latency margin.
+            if 2 * cpu[2] <= remaining_ms:
+                selected = cpu
+        with self.lock:
+            due = self.frames_since_probe >= self.probe_interval
+        if due and all(step.backend == "cpu" for step in selected[0]):
+            probe = self.plan(stages, shape, placement="probe", fusion=fusion)
+            if probe and (remaining_ms is None or probe[2] <= remaining_ms):
+                return probe, True
+        return selected, False
+
+    def run(self, image, stages, *, remaining_ms=None, placement="adaptive",
+            fusion=True, fixed_plan=None):
         started = perf_counter()
-        steps, shapes, predicted = self.plan(stages, image.shape)
-        if any(step.backend != "cpu" for step in steps):
-            with self.gpu_slot, self.cupy.cuda.Stream(non_blocking=True):
-                output, stages_metrics, transfers = self._execute(image, stages, steps, shapes)
+        validate_image(image)
+        gpu_busy_at_plan = self.gpu_slot.locked()
+        if placement == "gpu" and self.cupy is None:
+            raise RuntimeError("GPU baseline requires a working CUDA device")
+        if fixed_plan is None:
+            plan, probe = self._choose(stages, image.shape, remaining_ms, placement, fusion)
         else:
-            output, stages_metrics, transfers = self._execute(image, stages, steps, shapes)
-        return output, {"predicted_ms": predicted,
-                        "predicted_deadline_met": (
-                            None if remaining_ms is None else predicted <= remaining_ms
-                        ),
-                        "elapsed_ms": (perf_counter() - started) * 1000,
-                        "stages": stages_metrics, "transfers": transfers}
+            plan, probe = fixed_plan, False
+        steps, shapes, predicted = plan
+        uses_gpu = any(step.backend != "cpu" for step in steps)
+        planning_ms = (perf_counter() - started) * 1000
+        if probe and remaining_ms is not None and predicted + planning_ms > remaining_ms:
+            planned_at = perf_counter()
+            steps, shapes, predicted = self.plan(stages, image.shape, placement="cpu")
+            planning_ms += (perf_counter() - planned_at) * 1000
+            uses_gpu = probe = False
+        waiting_at = perf_counter()
+        acquired = uses_gpu and self.gpu_slot.acquire(blocking=placement != "adaptive")
+        gpu_wait_ms = (perf_counter() - waiting_at) * 1000 if uses_gpu else 0.0
+        if uses_gpu and not acquired:
+            planned_at = perf_counter()
+            steps, shapes, predicted = self.plan(stages, image.shape, placement="cpu")
+            planning_ms += (perf_counter() - planned_at) * 1000
+            probe = False
+        if placement == "adaptive":
+            with self.lock:
+                self.frames_since_probe = 0 if acquired else self.frames_since_probe + 1
+        try:
+            if acquired:
+                with self.cupy.cuda.Stream(non_blocking=True):
+                    output, stages_metrics, transfers = self._execute(image, stages, steps, shapes)
+            else:
+                output, stages_metrics, transfers = self._execute(image, stages, steps, shapes)
+        finally:
+            if acquired:
+                self.gpu_slot.release()
+        elapsed = (perf_counter() - started) * 1000
+        compute = sum(stage["elapsed_ms"] for stage in stages_metrics)
+        transfer = sum(item["elapsed_ms"] for item in transfers)
+        predicted_total = predicted + planning_ms + gpu_wait_ms
+        return output, {
+            "predicted_ms": predicted,
+            "predicted_deadline_met": (
+                None if remaining_ms is None else predicted_total <= remaining_ms
+            ),
+            "elapsed_ms": elapsed, "planning_ms": planning_ms, "gpu_wait_ms": gpu_wait_ms,
+            "compute_ms": compute, "transfer_ms": transfer,
+            "runtime_overhead_ms": max(0.0, elapsed - planning_ms - gpu_wait_ms - compute - transfer),
+            "probe": probe, "gpu_busy_at_plan": gpu_busy_at_plan,
+            "stages": stages_metrics, "transfers": transfers,
+        }

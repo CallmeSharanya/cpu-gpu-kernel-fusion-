@@ -28,7 +28,8 @@ def _submission(body):
     if not isinstance(body, dict):
         raise ValueError("Request must be a JSON object")
     keys = set(body) & {"image", "batch", "video"}
-    if len(keys) != 1 or set(body) != keys | {"pipeline", "deadline_ms"}:
+    required = keys | {"pipeline", "deadline_ms"}
+    if len(keys) != 1 or not required <= body.keys() <= required | {"frame_deadline_ms"}:
         raise ValueError("Supply pipeline, deadline_ms, and exactly one of image, batch or video")
     stages = parse_pipeline(body["pipeline"])
     if len(stages) > 64:
@@ -42,6 +43,11 @@ def _submission(body):
     deadline = body["deadline_ms"]
     if type(deadline) not in (int, float) or not 0 < deadline <= 86_400_000:
         raise ValueError("deadline_ms must be positive and at most 86400000")
+    frame_deadline = body.get("frame_deadline_ms")
+    if "frame_deadline_ms" in body and (
+        type(frame_deadline) not in (int, float) or not 0 < frame_deadline <= 86_400_000
+    ):
+        raise ValueError("frame_deadline_ms must be positive and at most 86400000")
     kind = keys.pop()
     if kind == "video":
         frames = uploaded_video_frames(_decode(body[kind]))
@@ -51,7 +57,7 @@ def _submission(body):
             raise ValueError("Batch requires between 1 and 300 images")
         payloads = [_decode(upload) for upload in uploads]
         frames = (decode_image(payload) for payload in payloads)
-    return frames, stages, deadline
+    return frames, stages, deadline, frame_deadline
 
 
 def create_app(jobs):

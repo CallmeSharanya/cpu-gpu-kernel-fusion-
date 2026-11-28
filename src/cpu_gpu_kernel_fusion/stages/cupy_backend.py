@@ -28,6 +28,15 @@ def denoise(image: cp.ndarray, kernel_size: int) -> cp.ndarray:
     _validate_image(image)
     if kernel_size <= 0 or kernel_size % 2 == 0:
         raise ValueError("Gaussian blur kernel size must be a positive odd integer")
+    if kernel_size == 1:
+        return image.copy()
+    if kernel_size == 3:
+        weights = cp.asarray([1, 2, 1], dtype=cp.int32)
+        horizontal = ndimage.correlate1d(
+            image.astype(cp.int32), weights, axis=1, mode="mirror"
+        )
+        total = ndimage.correlate1d(horizontal, weights, axis=0, mode="mirror")
+        return ((total + 8) // 16).astype(cp.uint8)
     sigma = max((kernel_size - 1) / 6, 0.1)
     output = ndimage.gaussian_filter(image.astype(cp.float32), sigma=sigma, mode="nearest")
     return cp.clip(cp.rint(output), 0, 255).astype(cp.uint8)
@@ -36,8 +45,8 @@ def denoise(image: cp.ndarray, kernel_size: int) -> cp.ndarray:
 def edge(image: cp.ndarray) -> cp.ndarray:
     _validate_image(image)
     floating = image.astype(cp.float32)
-    horizontal = ndimage.sobel(floating, axis=1, mode="nearest")
-    vertical = ndimage.sobel(floating, axis=0, mode="nearest")
+    horizontal = ndimage.sobel(floating, axis=1, mode="mirror")
+    vertical = ndimage.sobel(floating, axis=0, mode="mirror")
     magnitude = cp.sqrt(horizontal * horizontal + vertical * vertical)
     return cp.clip(magnitude, 0, 255).astype(cp.uint8)
 
