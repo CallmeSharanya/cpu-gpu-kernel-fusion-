@@ -34,9 +34,14 @@ def build_run_metadata(config: PipelineConfig) -> dict[str, Any]:
         "configuration": {
             "input_width": config.input_width,
             "input_height": config.input_height,
-            "resize_width": config.resize_width,
-            "resize_height": config.resize_height,
-            "blur_kernel_size": config.blur_kernel_size,
-            "threshold": config.threshold,
+            **({
+                "resize_width": config.resize_width,
+                "resize_height": config.resize_height,
+                "blur_kernel_size": config.blur_kernel_size,
+                "threshold": config.threshold,
+            } if config.pipeline is None else {
+                "pipeline": [{"op": stage.op, "params": dict(stage.params)}
+                             for stage in config.stages],
+            }),
         },
     }

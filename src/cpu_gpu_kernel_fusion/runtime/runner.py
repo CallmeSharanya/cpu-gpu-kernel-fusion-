@@ -10,10 +10,6 @@ from cpu_gpu_kernel_fusion.config import PipelineConfig
 from cpu_gpu_kernel_fusion.contracts import Image, validate_image
 from cpu_gpu_kernel_fusion.planner.cost_model import Device
 from cpu_gpu_kernel_fusion.planner.dp import PlacementPlan
-from cpu_gpu_kernel_fusion.stages import cpu
-
-PIPELINE_STAGES = ("resize", "denoise", "edge", "threshold")
-
 
 @dataclass(frozen=True)
 class RuntimeStageMeasurement:
@@ -66,24 +62,9 @@ def _load_cupy_backend() -> tuple[Any, Any]:
     return cupy, backend
 
 
-def _cpu_operation(stage: str, config: PipelineConfig):
-    operations = {
-        "resize": lambda image: cpu.resize(
-            image, config.resize_width, config.resize_height
-        ),
-        "denoise": lambda image: cpu.denoise(image, config.blur_kernel_size),
-        "edge": cpu.edge,
-        "threshold": lambda image: cpu.threshold(image, config.threshold),
-    }
-    return operations[stage]
-
-
-def _validate_plan(plan: PlacementPlan) -> None:
-    stage_names = tuple(placement.stage for placement in plan.placements)
-    if stage_names != PIPELINE_STAGES:
-        raise ValueError(
-            f"Runtime plan must contain stages in order: {PIPELINE_STAGES}"
-        )
+def _validate_plan(plan: PlacementPlan, expected: tuple[str, ...]) -> None:
+    if tuple(placement.stage for placement in plan.placements) != expected:
+        raise ValueError(f"Runtime plan must contain stages in order: {expected}")
     if plan.start_device != "cpu" or plan.end_device != "cpu":
         raise ValueError("Single-frame runtime currently requires CPU input and output")
     if (
@@ -110,7 +91,7 @@ def execute_plan(
 ) -> RuntimeResult:
     config.validate()
     validate_image(image)
-    _validate_plan(plan)
+    _validate_plan(plan, tuple(stage.op for stage in config.stages))
 
     needs_gpu = any(placement.device == "gpu" for placement in plan.placements)
     cupy = None
@@ -124,7 +105,7 @@ def execute_plan(
     current_device: Device = "cpu"
     total_started = perf_counter()
 
-    for placement in plan.placements:
+    for placement, stage in zip(plan.placements, config.stages):
         if placement.device != current_device:
             transfer_started = perf_counter()
             if placement.device == "gpu":
@@ -143,11 +124,7 @@ def execute_plan(
             current_device = placement.device
 
         input_shape = _shape_string(current)
-        operation = (
-            _cpu_operation(placement.stage, config)
-            if current_device == "cpu"
-            else getattr(gpu_stages, placement.stage)
-        )
+        operation = stage.bind(gpu_stages if current_device == "gpu" else None)
         stage_started = perf_counter()
         output = operation(current)
         if current_device == "cpu":

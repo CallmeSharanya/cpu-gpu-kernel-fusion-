@@ -22,5 +22,7 @@ fusion-plan = "cpu_gpu_kernel_fusion.planner.cli:main"
 fusion-baseline = "cpu_gpu_kernel_fusion.planner.baseline_cli:main"
 fusion-run = "cpu_gpu_kernel_fusion.runtime.cli:main"
 
+fusion-serve = "cpu_gpu_kernel_fusion.api:main"
+
 [tool.setuptools.packages.find]
 where = ["src"]

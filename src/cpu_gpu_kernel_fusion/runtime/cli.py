@@ -10,7 +10,7 @@ from typing import Any
 
 from cpu_gpu_kernel_fusion.config import PipelineConfig
 from cpu_gpu_kernel_fusion.metadata import build_run_metadata
-from cpu_gpu_kernel_fusion.pipeline import deterministic_image
+from cpu_gpu_kernel_fusion.runtime.inputs import load_frames
 from cpu_gpu_kernel_fusion.planner.dp import (
     PlacementPlan,
     StagePlacement,
@@ -81,6 +81,8 @@ def _load_plan(path: Path) -> PlacementPlan:
 
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--input", type=Path, required=True)
+    parser.add_argument("--video", action="store_true")
     parser.add_argument("--config", type=Path, default=Path("configs/smoke.json"))
     parser.add_argument(
         "--plan", type=Path, default=Path("results/placement_plan.json")
@@ -90,26 +92,34 @@ def main() -> None:
 
     config = PipelineConfig.from_json(args.config)
     plan = _load_plan(args.plan)
-    metadata = build_run_metadata(config)
-    image = deterministic_image(config.input_width, config.input_height)
-    result = execute_plan(image, config, plan)
     args.output_dir.mkdir(parents=True, exist_ok=True)
-
-    metadata["runtime"] = {
-        "planned_cost_ms": plan.total_ms,
-        "planned_cost_statistic": plan.cost_statistic,
-        "total_elapsed_ms": result.total_elapsed_ms,
-        "stages": [asdict(measurement) for measurement in result.stages],
-        "transfers": [asdict(measurement) for measurement in result.transfers],
-    }
-    metadata["result"] = {
-        "output_shape": list(result.output.shape),
-        "output_dtype": str(result.output.dtype),
-        "output_sha256": hashlib.sha256(result.output.tobytes()).hexdigest(),
-    }
-    trace_path = args.output_dir / "runtime_trace.json"
-    trace_path.write_text(json.dumps(metadata, indent=2) + "\n", encoding="utf-8")
-    print(f"Runtime execution complete: {trace_path}")
+    with_frames = False
+    frames = load_frames(args.input, video=args.video)
+    try:
+        for index, image in enumerate(frames):
+            with_frames = True
+            metadata = build_run_metadata(config)
+            result = execute_plan(image, config, plan)
+            metadata["runtime"] = {
+                "planned_cost_ms": plan.total_ms,
+                "planned_cost_statistic": plan.cost_statistic,
+                "total_elapsed_ms": result.total_elapsed_ms,
+                "stages": [asdict(measurement) for measurement in result.stages],
+                "transfers": [asdict(measurement) for measurement in result.transfers],
+            }
+            metadata["result"] = {
+                "output_shape": list(result.output.shape),
+                "output_dtype": str(result.output.dtype),
+                "output_sha256": hashlib.sha256(result.output.tobytes()).hexdigest(),
+            }
+            filename = "runtime_trace.json" if index == 0 else f"runtime_trace_{index}.json"
+            trace_path = args.output_dir / filename
+            trace_path.write_text(json.dumps(metadata, indent=2) + "\n", encoding="utf-8")
+    finally:
+        frames.close()
+    if not with_frames:
+        parser.error("Input contains no frames")
+    print(f"Runtime execution complete: {args.output_dir}")
 
 
 if __name__ == "__main__":

@@ -1,6 +1,5 @@
 """Repeated per-stage profiling with raw samples and robust summaries."""
 
-from collections.abc import Callable
 from time import perf_counter
 from uuid import uuid4
 
@@ -8,7 +7,6 @@ import numpy as np
 
 from cpu_gpu_kernel_fusion.config import PipelineConfig
 from cpu_gpu_kernel_fusion.contracts import Image, StageMeasurement, validate_image
-from cpu_gpu_kernel_fusion.stages import cpu
 
 
 def profile_cpu_pipeline(
@@ -21,18 +19,13 @@ def profile_cpu_pipeline(
     if repetitions < 1:
         raise ValueError("repetitions must be positive")
 
-    stages: tuple[tuple[str, Callable[[Image], Image]], ...] = (
-        ("resize", lambda frame: cpu.resize(frame, config.resize_width, config.resize_height)),
-        ("denoise", lambda frame: cpu.denoise(frame, config.blur_kernel_size)),
-        ("edge", cpu.edge),
-        ("threshold", lambda frame: cpu.threshold(frame, config.threshold)),
-    )
+    operations = [(stage.op, stage.bind()) for stage in config.stages]
     run_id = str(uuid4())
     measurements: list[StageMeasurement] = []
     summary: dict[str, dict[str, float]] = {}
     current = image
 
-    for name, operation in stages:
+    for name, operation in operations:
         for _ in range(warmups):
             operation(current)
 
