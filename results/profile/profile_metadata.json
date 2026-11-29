@@ -1,0 +1,54 @@
+{
+  "run_id": "0338de5d-022a-43d7-8043-ea9fc19e5e1d",
+  "started_at_utc": "2026-11-26T07:07:43.364169+00:00",
+  "backend": "cpu",
+  "hardware": {
+    "platform": "Windows-11-10.0.26300-SP0",
+    "architecture": "AMD64",
+    "processor": "Intel64 Family 6 Model 154 Stepping 3, GenuineIntel",
+    "logical_cpu_count": 12
+  },
+  "software": {
+    "python": "3.12.6",
+    "numpy": "2.2.3",
+    "opencv": "4.10.0",
+    "project": "0.1.0"
+  },
+  "configuration": {
+    "input_width": 32,
+    "input_height": 32,
+    "resize_width": 48,
+    "resize_height": 48,
+    "blur_kernel_size": 3,
+    "threshold": 96
+  },
+  "profiling": {
+    "warmups_per_stage": 3,
+    "repetitions_per_stage": 30,
+    "summary": {
+      "resize": {
+        "median_ms": 0.004600035026669502,
+        "iqr_ms": 0.0003750319592654705,
+        "p95_ms": 0.005155039252713323
+      },
+      "denoise": {
+        "median_ms": 0.008750008419156075,
+        "iqr_ms": 0.0007499183993786573,
+        "p95_ms": 0.014104990987107144
+      },
+      "edge": {
+        "median_ms": 0.029699993319809437,
+        "iqr_ms": 0.000800006091594696,
+        "p95_ms": 0.03154000733047724
+      },
+      "threshold": {
+        "median_ms": 0.002600019797682762,
+        "iqr_ms": 0.000100000761449337,
+        "p95_ms": 0.002955022500827908
+      }
+    }
+  },
+  "result": {
+    "raw_samples_csv": "stage_samples.csv"
+  }
+}

@@ -1,0 +1,22 @@
+{
+  "timestamp_utc": "2026-11-29T04:49:07.669734+00:00",
+  "os": "Windows-11-10.0.26200-SP0",
+  "python": "3.12.10",
+  "cpu_count": 16,
+  "git_commit": null,
+  "nvidia_smi": "NVIDIA GeForce RTX 3050 6GB Laptop GPU, 6144 MiB, 581.86",
+  "lscpu": null,
+  "input": "sample_video.mp4",
+  "frame_count": 90,
+  "deadline_ms": 16.67,
+  "reps": 10,
+  "contention_at": 30,
+  "methods": [
+    "all_cpu",
+    "all_gpu",
+    "fixed_threshold",
+    "heft_list",
+    "mean_starpu",
+    "adaptive_dp_fused"
+  ]
+}
